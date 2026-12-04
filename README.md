@@ -15,6 +15,7 @@ it working end to end.
 | Architecture | What it shows | Docs |
 | --- | --- | --- |
 | [Proactive agents](proactive-agents/) | Materialize detects shipment exceptions from Postgres CDC, sinks them to Kafka, and triggers an agent that reads fresh context from Materialize and writes a fix back to Postgres. | [Proactive agents](https://materialize.com/docs/fundamentals/architecture-patterns/proactive-agents/) |
+| [Query offload](query-offload/) | Materialize keeps an expensive page-load query current with Postgres CDC and serves it from an index, so the reads leave the primary. The dashboard switches page loads between Postgres and Materialize under load. | [Query offload](https://materialize.com/docs/fundamentals/architecture-patterns/query-offload/) |
 
 ## How to use this repository
 

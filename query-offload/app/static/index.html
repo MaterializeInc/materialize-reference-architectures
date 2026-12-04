@@ -1,0 +1,176 @@
+<!doctype html>
+<!--
+Copyright Materialize, Inc. and contributors. All rights reserved.
+
+Use of this software is governed by the Business Source License
+included in the LICENSE file at the root of this repository.
+
+As of the Change Date specified in that file, in accordance with
+the Business Source License, use of this software will be governed
+by the Apache License, Version 2.0.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Query offload</title>
+<style>
+  :root { --bg: #f7f7f9; --card: #fff; --ink: #1d1d27; --muted: #6b6b7b; --line: #e4e4ea;
+          --accent: #472f85; --pg: #336791; --mz: #7f4eff; --write: #c27c0e; --ok: #1f8a4c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+           padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; margin: 0; }
+  h2 { font-size: 14px; margin: 0 0 8px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  main { padding: 16px 24px; display: grid; gap: 16px; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .stat, .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+  .stat b { display: block; font-size: 28px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); }
+  .charts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 700px) { .charts { grid-template-columns: 1fr; } }
+  .cols { display: grid; grid-template-columns: 1.4fr 1fr; gap: 16px; }
+  @media (max-width: 900px) { .cols { grid-template-columns: 1fr; } }
+  canvas { width: 100%; height: 160px; display: block; }
+  .legend { display: flex; gap: 12px; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+  th { color: var(--muted); font-weight: 500; }
+  .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: 0; border-radius: 0; }
+  button { font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--card); cursor: pointer; }
+  button.on.postgres { background: var(--pg); color: #fff; }
+  button.on.materialize { background: var(--mz); color: #fff; }
+  .muted { color: var(--muted); }
+  .ok { color: var(--ok); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Query offload: workspace page</h1>
+  <div class="controls">
+    <span class="muted">Serve page loads from</span>
+    <span class="seg">
+      <button data-backend="postgres" class="postgres">Postgres</button>
+      <button data-backend="materialize" class="materialize">Materialize</button>
+    </span>
+    <label class="muted">Concurrent users
+      <input id="workers" type="range" min="1" max="32" value="8"> <b id="workers-n">8</b>
+    </label>
+  </div>
+</header>
+<main>
+  <section class="stats">
+    <div class="stat"><b id="loads_per_s">-</b><span>Page loads per second</span></div>
+    <div class="stat"><b id="p50">-</b><span>Page load p50, ms</span></div>
+    <div class="stat"><b id="p99">-</b><span>Page load p99, ms</span></div>
+    <div class="stat"><b id="pg_busy_ms">-</b><span>Postgres ms per second spent on page loads</span></div>
+    <div class="stat"><b id="write_p99">-</b><span>Postgres write p99, ms</span></div>
+  </section>
+  <section class="charts">
+    <div class="panel">
+      <h2>Page load latency, p50 ms</h2>
+      <canvas id="latency"></canvas>
+      <div class="legend"><span><i style="background:var(--pg)"></i>Postgres</span><span><i style="background:var(--mz)"></i>Materialize</span></div>
+    </div>
+    <div class="panel">
+      <h2>Page loads per second</h2>
+      <canvas id="throughput"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Postgres time on page loads, ms per second</h2>
+      <canvas id="busy"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Postgres write latency, p50 ms</h2>
+      <canvas id="writes"></canvas>
+    </div>
+  </section>
+  <section class="cols">
+    <div class="panel">
+      <h2>Workspace <span id="ws-id">1</span> page, served by <span id="ws-backend">-</span></h2>
+      <table><thead><tr><th>Project</th><th>Open tasks</th><th>Done tasks</th><th>Comments</th><th>Last comment</th></tr></thead>
+      <tbody id="workspace"></tbody></table>
+      <p><button onclick="loadWorkspace(1 + Math.floor(Math.random() * 50))">Open another workspace</button></p>
+    </div>
+    <div class="panel">
+      <h2>Freshness</h2>
+      <p class="muted">Add a comment in Postgres, then time how long until the comment count in Materialize includes it.</p>
+      <button onclick="writeThenRead()">Comment and time it</button>
+      <p id="rtr"></p>
+    </div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+
+function draw(canvas, lines) {
+  const dpr = window.devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr; canvas.height = h * dpr;
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const pad = 28, all = lines.flatMap(l => l.values.filter(v => v != null));
+  const max = Math.max(1, ...all) * 1.1, n = lines[0].values.length;
+  ctx.fillStyle = css("--muted"); ctx.font = "11px system-ui";
+  ctx.strokeStyle = css("--line");
+  for (const f of [0, 0.5, 1]) {
+    const y = h - 16 - f * (h - 24);
+    ctx.beginPath(); ctx.moveTo(pad, y); ctx.lineTo(w, y); ctx.stroke();
+    ctx.fillText(Math.round(f * max), 0, y + 4);
+  }
+  ctx.fillText("2 min ago", pad, h - 2); ctx.fillText("now", w - 22, h - 2);
+  for (const l of lines) {
+    ctx.strokeStyle = l.color; ctx.lineWidth = 2; ctx.beginPath();
+    let pen = false;
+    l.values.forEach((v, i) => {
+      if (v == null) { pen = false; return; }
+      const x = pad + (i / (n - 1)) * (w - pad), y = h - 16 - (v / max) * (h - 24);
+      pen ? ctx.lineTo(x, y) : ctx.moveTo(x, y); pen = true;
+    });
+    ctx.stroke();
+  }
+}
+
+let workspaceId = 1;
+async function loadWorkspace(id) {
+  workspaceId = id;
+  const r = await (await fetch(`/api/workspace?id=${id}`)).json();
+  $("ws-id").textContent = id; $("ws-backend").textContent = r.backend;
+  $("workspace").innerHTML = r.rows.map(p => `<tr><td>${p.project_name}</td><td>${p.open_tasks}</td><td>${p.done_tasks}</td><td>${p.comments}</td><td>${new Date(p.last_comment_at).toLocaleTimeString()}</td></tr>`).join("");
+}
+
+async function refresh() {
+  try {
+    const m = await (await fetch("/api/metrics")).json();
+    for (const [k, v] of Object.entries(m.now)) if ($(k)) $(k).textContent = v ?? "-";
+    document.querySelectorAll("[data-backend]").forEach(b => b.classList.toggle("on", b.dataset.backend === m.backend));
+    if (document.activeElement !== $("workers")) { $("workers").value = m.workers; $("workers-n").textContent = m.workers; }
+    const s = m.series;
+    draw($("latency"), [{color: css("--pg"), values: s.map(x => x.pg_p50)}, {color: css("--mz"), values: s.map(x => x.mz_p50)}]);
+    draw($("throughput"), [{color: css("--accent"), values: s.map(x => x.loads_per_s)}]);
+    draw($("busy"), [{color: css("--pg"), values: s.map(x => x.pg_busy_ms)}]);
+    draw($("writes"), [{color: css("--write"), values: s.map(x => x.write_p50)}]);
+  } catch (e) { console.error(e); }
+}
+
+async function writeThenRead() {
+  $("rtr").textContent = "Writing...";
+  const r = await (await fetch("/api/write-then-read", {method: "POST"})).json();
+  const ok = r.after > r.before;
+  $("rtr").innerHTML = `Task #${r.task_id}: ${r.before} comments before, ${r.after} after. <b class="${ok ? "ok" : ""}">Visible in Materialize after ${r.ms} ms.</b>`;
+}
+
+document.querySelectorAll("[data-backend]").forEach(b => b.onclick = async () => {
+  await fetch(`/api/backend?name=${b.dataset.backend}`, {method: "POST"});
+  refresh(); loadWorkspace(workspaceId);
+});
+$("workers").oninput = e => $("workers-n").textContent = e.target.value;
+$("workers").onchange = e => fetch(`/api/workers?n=${e.target.value}`, {method: "POST"});
+refresh(); loadWorkspace(1); setInterval(refresh, 1000);
+</script>
+</body>
+</html>
