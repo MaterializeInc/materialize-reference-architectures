@@ -7,6 +7,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 A collection of runnable Materialize reference architectures, each a companion to a page in the Materialize docs. Every architecture is a self-contained top-level directory with its own `README.md`, `docker-compose.yml`, source, and `CLAUDE.md`. Architectures share no code; run Docker commands from inside the architecture's directory.
 
 - `proactive-agents/`: Postgres CDC → Materialize → Kafka sink → agent that writes fixes back to Postgres. See `proactive-agents/CLAUDE.md`.
+- `search-index/`: Postgres CDC → Materialize → Kafka sink → Kafka Connect (perfect-embedding, OpenSearch connector) → OpenSearch hybrid search. See `search-index/CLAUDE.md`.
 
 ## Conventions
 

@@ -1,0 +1,133 @@
+# Copyright Materialize, Inc. and contributors. All rights reserved.
+#
+# Use of this software is governed by the Business Source License
+# included in the LICENSE file at the root of this repository.
+#
+# As of the Change Date specified in that file, in accordance with
+# the Business Source License, use of this software will be governed
+# by the Apache License, Version 2.0.
+
+name: search-index
+
+x-app: &app
+  build: ./app
+  restart: unless-stopped
+  environment:
+    PG_URL: postgresql://postgres:postgres@postgres:5432/store
+    MZ_URL: postgresql://materialize@materialized:6875/materialize
+    OPENSEARCH_URL: http://opensearch:9200
+    CONNECT_URL: http://connect:8083
+    EMBEDDER_URL: http://embedder:8000
+    OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+
+services:
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: store
+    ports: ["5432:5432"]
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "store"]
+      interval: 2s
+      retries: 30
+
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda start
+      - --mode dev-container
+      - --smp 1
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+      - --schema-registry-addr 0.0.0.0:8081
+    ports: ["19092:19092", "8081:8081"]
+    healthcheck:
+      test: ["CMD", "rpk", "cluster", "health", "--exit-when-healthy"]
+      interval: 2s
+      retries: 30
+
+  materialized:
+    image: materialize/materialized:latest
+    ports: ["6875:6875", "6874:6874"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "localhost:6878/api/readyz"]
+      interval: 2s
+      retries: 60
+
+  opensearch:
+    image: opensearchproject/opensearch:2.19.1
+    environment:
+      discovery.type: single-node
+      DISABLE_SECURITY_PLUGIN: "true"
+      DISABLE_INSTALL_DEMO_CONFIG: "true"
+      OPENSEARCH_JAVA_OPTS: -Xms512m -Xmx512m
+    ports: ["9200:9200"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "localhost:9200/_cluster/health"]
+      interval: 3s
+      retries: 60
+
+  embedder:
+    build: ./embedder
+    ports: ["8000:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/stats')"]
+      interval: 3s
+      retries: 40
+
+  connect:
+    build: ./connect
+    ports: ["8083:8083"]
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: redpanda:9092
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_GROUP_ID: connect
+      CONNECT_CONFIG_STORAGE_TOPIC: _connect_configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _connect_offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _connect_status
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.storage.StringConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components,/usr/share/local-connect-plugins
+      CONNECT_LOG4J_LOGGERS: org.reflections=ERROR
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "localhost:8083/connectors"]
+      interval: 3s
+      retries: 60
+    depends_on:
+      redpanda: { condition: service_healthy }
+
+  setup:
+    <<: *app
+    restart: "no"
+    command: ["python", "setup.py"]
+    volumes:
+      - ./materialize:/config/materialize:ro
+      - ./opensearch:/config/opensearch:ro
+      - ./connect:/config/connect:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      redpanda: { condition: service_healthy }
+      materialized: { condition: service_healthy }
+      opensearch: { condition: service_healthy }
+      embedder: { condition: service_healthy }
+      connect: { condition: service_healthy }
+
+  simulator:
+    <<: *app
+    command: ["python", "simulator.py"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
+
+  ui:
+    <<: *app
+    command: ["python", "ui.py"]
+    ports: ["8080:8080"]
+    depends_on:
+      setup: { condition: service_completed_successfully }
