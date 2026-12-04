@@ -1,76 +1,75 @@
-# Proactive agents with Materialize
+# Materialize reference architectures
 
-A reference architecture for agents that start work on their own when
-something in the business needs attention. A logistics company uses
-Materialize to detect shipment exceptions, sink them to Kafka, and trigger an
-agent that fixes them.
+Runnable reference architectures for common patterns built on
+[Materialize](https://materialize.com). Each one is a self-contained example
+you can start on your laptop with a single command, then read, change, and
+adapt to your own systems.
 
-Read the full walkthrough in the docs:
-[Proactive agents](https://materialize.com/docs/fundamentals/architecture-patterns/proactive-agents/).
+Every architecture is a companion to a page in the Materialize docs under
+[Architecture patterns](https://materialize.com/docs/fundamentals/architecture-patterns/).
+The docs explain the pattern and the reasoning behind it; the code here shows
+it working end to end.
 
-## Run it
+## Architectures
 
-Requires Docker.
+| Architecture | What it shows | Docs |
+| --- | --- | --- |
+| [Proactive agents](proactive-agents/) | Materialize detects shipment exceptions from Postgres CDC, sinks them to Kafka, and triggers an agent that reads fresh context from Materialize and writes a fix back to Postgres. | [Proactive agents](https://materialize.com/docs/fundamentals/architecture-patterns/proactive-agents/) |
 
-```bash
-docker compose up --build
-```
+## How to use this repository
 
-Open the dashboard at <http://localhost:8080>. Within a minute you see
-shipments in transit, exceptions opening, and the agent acting on them.
+Each architecture lives in its own directory with its own README,
+`docker-compose.yml`, and source. They don't share code or infrastructure, so
+you can run any one of them on its own.
 
-![The dashboard: shipments in transit, open exceptions, and the actions the agent took](ui-screenshot.png)
+1. **Install Docker.** Every architecture runs Materialize and its
+   dependencies (Postgres, Kafka, and so on) in Docker Compose. Nothing else
+   needs to be installed on your machine.
+2. **Pick an architecture** from the table above and change into its
+   directory:
 
-To have Claude make decisions instead of fixed rules, set an API key first:
+   ```bash
+   cd proactive-agents
+   ```
 
-```bash
-export ANTHROPIC_API_KEY=<your-key>
-docker compose up --build
-```
+3. **Start it.**
 
-## Try it
+   ```bash
+   docker compose up --build
+   ```
 
-- **Inject an exception.** Use the buttons to delay a shipment, break the cold
-  chain, or take a tracker offline. Offline trackers raise a `missed_scan`
-  exception after 90 seconds.
-- **Pause the agent.** Exceptions pile up in the dashboard. Resume the agent and
-  watch it drain the backlog.
-- **Watch the agent.** `docker compose logs -f agent` shows each action and the
-  tombstone that confirms the exception cleared.
-- **Query Materialize.** `psql postgres://materialize@localhost:6875/materialize`,
-  then `SELECT * FROM shipment_exceptions;`. The Materialize Console is at
-  <http://localhost:6874>.
+   The architecture's README lists the URLs to open (dashboards, the
+   Materialize Console) and things to try once it's running.
+4. **Explore.** Connect to Materialize with any Postgres client to see the
+   views that drive the pattern:
 
-## How it works
+   ```bash
+   psql postgres://materialize@localhost:6875/materialize
+   ```
 
-```
-Postgres ──CDC──► Materialize ──sink──► Kafka ──► agent ──write──► Postgres
-                       ▲                            │
-                       └── read context AS OF AT LEAST <materialize-timestamp>
-```
+5. **Clean up** when you're done. This removes containers and volumes:
 
-| Path | What it does |
-| --- | --- |
-| `postgres/init.sql` | The system of record: customers, carriers, shipments, and agent actions. |
-| `materialize/setup.sql` | Ingests Postgres, models `shipment_context`, defines `shipment_exceptions`, and sinks it to Kafka. |
-| `app/agent.py` | Consumes exceptions, reads context as of the event's timestamp, decides, and writes the fix to Postgres. |
-| `app/simulator.py` | Creates shipments, records scans, and injects exceptions. |
-| `app/ui.py`, `app/static/index.html` | The dashboard. Reads from Materialize and writes to Postgres. |
+   ```bash
+   docker compose down -v
+   ```
 
-## Adapt it
+The architectures use the same local ports (for example, Materialize on
+`6875`), so run one at a time.
 
-Copy this prompt into your coding agent to build the pattern for your own
-systems:
+## Adapt one to your systems
 
-```text
-Build a proactive agent on Materialize. Fetch
-https://materialize.com/docs/markdown-docs/fundamentals/architecture-patterns/proactive-agents/index.md
-and follow it. Start by asking me which source systems I use and which
-business exceptions the agent should respond to.
-```
+Each architecture's README ends with a prompt you can paste into a coding
+agent. The prompt points the agent at the matching docs page, which is
+written to be followed step by step, so it can build the same pattern against
+your own sources and business logic.
 
-## Clean up
+## Contributing a new architecture
 
-```bash
-docker compose down -v
-```
+Add a new top-level directory that:
+
+- Starts with `docker compose up --build` and needs nothing but Docker.
+- Has a README that links to its docs page and covers how to run it, what to
+  try, how it works, and how to clean up.
+- Carries the Materialize BSL copyright header on every source file.
+
+Then add a row to the table above.
