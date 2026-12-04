@@ -15,6 +15,7 @@ it working end to end.
 | Architecture | What it shows | Docs |
 | --- | --- | --- |
 | [Proactive agents](proactive-agents/) | Materialize detects shipment exceptions from Postgres CDC, sinks them to Kafka, and triggers an agent that reads fresh context from Materialize and writes a fix back to Postgres. | [Proactive agents](https://materialize.com/docs/fundamentals/architecture-patterns/proactive-agents/) |
+| [Live search index](search-index/) | Materialize maintains product search documents from Postgres CDC and sinks changes to Kafka. Kafka Connect re-embeds only changed text and upserts into OpenSearch for hybrid search. | [Live search index](https://materialize.com/docs/fundamentals/architecture-patterns/search-index/) |
 
 ## How to use this repository
 

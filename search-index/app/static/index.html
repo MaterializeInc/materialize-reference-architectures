@@ -1,0 +1,199 @@
+<!--
+Copyright Materialize, Inc. and contributors. All rights reserved.
+
+Use of this software is governed by the Business Source License
+included in the LICENSE file at the root of this repository.
+
+As of the Change Date specified in that file, in accordance with
+the Business Source License, use of this software will be governed
+by the Apache License, Version 2.0.
+-->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live product search</title>
+<style>
+  :root { --bg:#f7f7fb; --card:#fff; --ink:#1d1b2e; --muted:#6b6880; --line:#e4e2ee;
+          --accent:#5b3fd6; --ok:#1f8a4c; --bad:#c23b3b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { padding:16px 24px; background:var(--card); border-bottom:1px solid var(--line); }
+  h1 { margin:0 0 4px; font-size:18px; }
+  header p { margin:0; color:var(--muted); }
+  main { max-width:1100px; margin:0 auto; padding:16px 24px 48px; }
+  .stats { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin-bottom:16px; }
+  .stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; }
+  .stat b { display:block; font-size:22px; font-variant-numeric:tabular-nums; }
+  .stat span { color:var(--muted); font-size:12px; }
+  form.search { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px; }
+  input, select, button, textarea { font:inherit; }
+  input[type=search] { flex:1 1 280px; padding:8px 10px; border:1px solid var(--line); border-radius:6px; }
+  input[type=number] { width:100px; padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  select { padding:7px 8px; border:1px solid var(--line); border-radius:6px; background:#fff; }
+  button { padding:6px 10px; border:1px solid var(--line); border-radius:6px; background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:hover { border-color:var(--accent); }
+  .results { display:grid; gap:10px; }
+  .item { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 14px; transition:background .6s; }
+  .item.flash { background:#efeaff; }
+  .item .top { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+  .item h3 { margin:0; font-size:15px; }
+  .meta { color:var(--muted); font-size:12px; }
+  .price { font-weight:600; font-variant-numeric:tabular-nums; }
+  .in { color:var(--ok); } .out { color:var(--bad); }
+  .content { margin:6px 0 8px; color:#3a3850; }
+  .actions { display:flex; flex-wrap:wrap; gap:6px; }
+  .actions button { font-size:12px; padding:4px 8px; }
+  #toast { position:fixed; right:16px; bottom:16px; max-width:360px; background:var(--ink); color:#fff;
+           padding:10px 14px; border-radius:8px; opacity:0; transition:opacity .3s; pointer-events:none; }
+  #toast.show { opacity:1; }
+  details { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:10px 14px; margin-bottom:12px; }
+  details form { display:grid; gap:8px; margin-top:8px; }
+  details input[type=text], details textarea { padding:6px 8px; border:1px solid var(--line); border-radius:6px; }
+  .empty { color:var(--muted); padding:24px; text-align:center; }
+  @media (max-width:600px) { header, main { padding-left:16px; padding-right:16px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Live product search</h1>
+  <p>Postgres &rarr; Materialize &rarr; Kafka &rarr; perfect-embedding &rarr; OpenSearch. Edit a product and watch the index catch up.</p>
+</header>
+<main>
+  <div class="stats">
+    <div class="stat"><b id="s-docs">–</b><span>documents in the index</span></div>
+    <div class="stat"><b id="s-changes">–</b><span>row changes in Postgres</span></div>
+    <div class="stat"><b id="s-emb">–</b><span>embeddings computed by the pipeline</span></div>
+    <div class="stat"><b id="s-last">–</b><span>last edit: write to searchable</span></div>
+  </div>
+
+  <form class="search" id="search">
+    <input type="search" id="q" placeholder="Try: gear for a cold night outdoors" autocomplete="off">
+    <select id="mode">
+      <option value="hybrid">Hybrid</option>
+      <option value="vector">Vector</option>
+      <option value="keyword">Keyword</option>
+    </select>
+    <label><input type="checkbox" id="instock"> In stock</label>
+    <label>Max $ <input type="number" id="maxprice" min="0" step="1"></label>
+    <button class="primary">Search</button>
+  </form>
+
+  <details>
+    <summary>Add a product</summary>
+    <form id="add">
+      <input type="text" name="name" placeholder="Name" required>
+      <textarea name="description" rows="2" placeholder="Description" required></textarea>
+      <div class="actions">
+        <select name="brand_id" id="brand"></select>
+        <select name="category_id" id="category"></select>
+        <input type="number" name="price" placeholder="Price" min="1" step="0.01" required>
+        <button class="primary">Add</button>
+      </div>
+    </form>
+  </details>
+
+  <div class="results" id="results"></div>
+</main>
+<div id="toast"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let busy = false;
+
+function toast(msg) {
+  $("toast").textContent = msg;
+  $("toast").classList.add("show");
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => $("toast").classList.remove("show"), 5000);
+}
+
+async function search() {
+  const p = new URLSearchParams({ q: $("q").value, mode: $("mode").value,
+    in_stock: $("instock").checked, max_price: $("maxprice").value });
+  const rows = await (await fetch("/api/search?" + p)).json();
+  if (!rows.length) { $("results").innerHTML = '<div class="empty">No matches.</div>'; return; }
+  $("results").innerHTML = rows.map((r) => `
+    <div class="item" data-id="${r.product_id}" data-desc="${esc(r.content.split(". ").slice(2).join(". "))}">
+      <div class="top">
+        <div><h3>${esc(r.name)}</h3>
+          <div class="meta">#${r.product_id} · ${esc(r.brand)} · ${esc(r.category)} · ★ ${r.rating.toFixed(1)} (${r.review_count})${r.score != null ? " · score " + r.score.toFixed(3) : ""}</div></div>
+        <div><span class="price">$${r.price.toFixed(2)}</span> ·
+          <span class="${r.in_stock ? "in" : "out"}">${r.in_stock ? r.units + " in stock" : "sold out"}</span></div>
+      </div>
+      <div class="content">${esc(r.content)}</div>
+      <div class="actions">
+        <button data-a="${r.in_stock ? "sell_out" : "restock"}">${r.in_stock ? "Sell out" : "Restock"}</button>
+        <button data-a="price">Change price</button>
+        <button data-a="describe">Edit description</button>
+        <button data-a="rename_brand">Rename brand</button>
+        <button data-a="delete">Delete</button>
+      </div>
+    </div>`).join("");
+}
+
+async function stats() {
+  const s = await (await fetch("/api/stats")).json();
+  $("s-docs").textContent = s.documents;
+  $("s-changes").textContent = s.source_changes;
+  $("s-emb").textContent = s.embeddings ?? "n/a";
+}
+
+async function act(action, body) {
+  busy = true;
+  try {
+    const res = await fetch("/api/" + action, { method: "POST", body: JSON.stringify(body) });
+    const r = await res.json();
+    if (!res.ok) { toast("Edit failed: " + r.error); return; }
+    if (!r.changed) { toast("Nothing changed, so nothing was sent to the index."); return; }
+    $("s-last").textContent = r.ms == null ? "timed out" : r.ms + " ms";
+    toast(r.ms == null ? "The change did not reach the index within 30 s." :
+      `Searchable ${r.ms} ms after the write to Postgres.`);
+    await search();
+    const el = document.querySelector(`.item[data-id="${r.product_id}"]`);
+    if (el) { el.classList.add("flash"); setTimeout(() => el.classList.remove("flash"), 1200); }
+    stats();
+  } finally { busy = false; }
+}
+
+$("results").addEventListener("click", (e) => {
+  const a = e.target.dataset.a;
+  if (!a) return;
+  const item = e.target.closest(".item");
+  const id = item.dataset.id;
+  if (a === "price") {
+    const v = prompt("New price", item.querySelector(".price").textContent.slice(1));
+    if (v) act("price", { product_id: id, price: v });
+  } else if (a === "describe") {
+    const v = prompt("New description", item.dataset.desc);
+    if (v) act("describe", { product_id: id, description: v });
+  } else if (a === "rename_brand") {
+    const v = prompt("New brand name. This changes every product of the brand.");
+    if (v) act("rename_brand", { product_id: id, name: v });
+  } else if (a === "delete") {
+    if (confirm("Delete this product from Postgres?")) act("delete", { product_id: id });
+  } else {
+    act(a, { product_id: id });
+  }
+});
+
+$("search").addEventListener("submit", (e) => { e.preventDefault(); search(); });
+$("add").addEventListener("submit", (e) => {
+  e.preventDefault();
+  act("add", Object.fromEntries(new FormData(e.target)));
+  e.target.reset();
+});
+
+(async () => {
+  const o = await (await fetch("/api/options")).json();
+  $("brand").innerHTML = o.brands.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("");
+  $("category").innerHTML = o.categories.map(([id, n]) => `<option value="${id}">${esc(n)}</option>`).join("");
+  search(); stats();
+  // Refresh so the simulator's price, stock, and rating changes show up live.
+  setInterval(() => { if (!busy) { search(); stats(); } }, 2000);
+})();
+</script>
+</body>
+</html>
