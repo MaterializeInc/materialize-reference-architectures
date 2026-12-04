@@ -1,0 +1,31 @@
+# Secrets (ANTHROPIC_API_KEY is read from .env by docker compose)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Docker Compose local overrides
+docker-compose.override.yml
+compose.override.yml
+
+# Editors and OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Logs
+*.log
