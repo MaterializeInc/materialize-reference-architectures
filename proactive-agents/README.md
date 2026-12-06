@@ -47,14 +47,14 @@ docker compose up --build
 ```
 Postgres ──CDC──► Materialize ──sink──► Kafka ──► agent ──write──► Postgres
                        ▲                            │
-                       └── read context AS OF AT LEAST <materialize-timestamp>
+                       └── read context from the index
 ```
 
 | Path | What it does |
 | --- | --- |
 | `postgres/init.sql` | The system of record: customers, carriers, shipments, and agent actions. |
 | `materialize/setup.sql` | Ingests Postgres, models `shipment_context`, defines `shipment_exceptions`, and sinks it to Kafka. |
-| `app/agent.py` | Consumes exceptions, reads context as of the event's timestamp, decides, and writes the fix to Postgres. |
+| `app/agent.py` | Consumes exceptions, reads context from the indexed view, decides, and writes the fix to Postgres. |
 | `app/simulator.py` | Creates shipments, records scans, and injects exceptions. |
 | `app/ui.py`, `app/static/index.html` | The dashboard. Reads from Materialize and writes to Postgres. |
 

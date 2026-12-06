@@ -11,8 +11,7 @@
 
 The loop:
 1. Consume an exception event from the Kafka topic Materialize sinks to.
-2. Read the shipment's context from Materialize as of at least the event's
-   timestamp, so the context is never older than the event.
+2. Read the shipment's context from the indexed view in Materialize.
 3. Decide on an action, with Claude when ANTHROPIC_API_KEY is set and with
    fixed rules otherwise.
 4. Act in the system of record (Postgres). Materialize sees the change through
@@ -57,24 +56,10 @@ def mz_timestamp(msg: Message) -> int:
     raise ValueError("message has no materialize-timestamp header")
 
 
-def read_context(
-    mz: psycopg.Connection, shipment_id: int, exception_type: str, ts: int
-) -> dict[str, Any] | None:
-    """Returns the shipment context if the exception is still open at or after ts.
-
-    A query without AS OF AT LEAST can pick a timestamp earlier than the event
-    and miss the exception the event announced.
-    """
+def read_context(mz: psycopg.Connection, shipment_id: int) -> dict[str, Any] | None:
     with mz.cursor(row_factory=dict_row) as cur:
         cur.execute(
-            f"""
-            SELECT c.*
-            FROM shipment_exceptions e
-            JOIN shipment_context c USING (shipment_id)
-            WHERE e.shipment_id = %s AND e.exception_type = %s
-            AS OF AT LEAST {int(ts)}
-            """,
-            (shipment_id, exception_type),
+            "SELECT * FROM shipment_context WHERE shipment_id = %s", (shipment_id,)
         )
         return cur.fetchone()
 
@@ -191,6 +176,22 @@ def act(
         )
 
 
+def already_acted(
+    pg: psycopg.Connection, shipment_id: int, exception_type: str, ts: int
+) -> bool:
+    """Returns whether act() already handled this event, for example on replay.
+
+    act() writes the agent_actions row in the same transaction as the fix, so
+    the row exists if and only if the fix was applied.
+    """
+    row = pg.execute(
+        """SELECT 1 FROM agent_actions
+           WHERE shipment_id = %s AND exception_type = %s AND trigger_mz_ts = %s""",
+        (shipment_id, exception_type, ts),
+    ).fetchone()
+    return row is not None
+
+
 def agent_enabled(pg: psycopg.Connection) -> bool:
     row = pg.execute("SELECT enabled FROM agent_control WHERE id = 1").fetchone()
     return bool(row and row[0])
@@ -204,9 +205,11 @@ def handle(msg: Message, mz: psycopg.Connection, pg: psycopg.Connection) -> None
         print(f"resolved   {exception_type:<18} shipment {shipment_id}", flush=True)
         return
     ts = mz_timestamp(msg)
-    ctx = read_context(mz, shipment_id, exception_type, ts)
+    if already_acted(pg, shipment_id, exception_type, ts):
+        return
+    ctx = read_context(mz, shipment_id)
     if ctx is None:
-        # Resolved since the event was emitted, for example on replay.
+        print(f"no context for shipment {shipment_id}", flush=True)
         return
     action, rationale, decided_by = decide(exception_type, ctx)
     act(pg, ctx, exception_type, action, rationale, decided_by, ts)
@@ -225,7 +228,8 @@ def main() -> None:
             "group.id": "exception-agent",
             "auto.offset.reset": "earliest",
             # Commit only after acting, so a crash replays the event instead of
-            # losing it. read_context skips events that are already resolved.
+            # losing it. already_acted skips events that were handled before
+            # the crash.
             "enable.auto.commit": False,
         }
     )
