@@ -121,7 +121,15 @@ async function load() {
 
 async function act(action) {
   $("result").textContent = "Writing to the service database…";
-  const r = await (await fetch(`/api/act?action=${action}&id=${$("cid").value}`, {method: "POST"})).json();
+  let r;
+  try {
+    const resp = await fetch(`/api/act?action=${action}&id=${$("cid").value}`, {method: "POST"});
+    if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`);
+    r = await resp.json();
+  } catch (e) {
+    $("result").textContent = `Failed: ${e.message}`;
+    return;
+  }
   $("result").textContent = r.ms === null
     ? "No change visible after 15 s (nothing to change for this customer?)."
     : `Visible in the business object ${r.ms} ms after the service committed: ${JSON.stringify(r.before)} → ${JSON.stringify(r.after)}`;

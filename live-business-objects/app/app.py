@@ -118,11 +118,14 @@ def _act(mz, customer_id: int, action: str) -> dict:
         rows = run(
             "shipping",
             "UPDATE shipments SET status = 'delayed', updated_at = now() WHERE shipment_id = "
-            "(SELECT max(shipment_id) FROM shipments WHERE order_id = ANY(%s) AND status <> 'delayed') "
+            "(SELECT shipment_id FROM shipments WHERE order_id = ANY(%s) AND status <> 'delayed' "
+            "ORDER BY status = 'in_transit' DESC, shipment_id DESC LIMIT 1) "
             "RETURNING order_id",
             (orders,),
         )
-        record("shipping", f"carrier reports order {rows[0][0] if rows else '?'} delayed")
+        if not rows:
+            return {"ms": None, "before": {f: before[f] for f in fields}, "after": None}
+        record("shipping", f"carrier reports order {rows[0][0]} delayed")
     elif action == "ticket":
         run(
             "support",

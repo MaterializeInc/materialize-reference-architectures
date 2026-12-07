@@ -42,6 +42,8 @@ service databases a few times per second.
   `http://localhost:6876/api/mcp/agent` with the header
   `Authorization: Basic <token>`, where the token is
   `printf 'support_agent:' | base64`. Ask it which customers need attention.
+  The Emulator doesn't enforce privileges, so this role's restrictions apply in
+  Cloud and Self-Managed, not locally.
 - **Query Materialize.** `psql postgres://materialize@localhost:6875/materialize`,
   then `SELECT * FROM objects.customers WHERE customer_id = 30;` or
   `SELECT * FROM objects.relationships;`. The Materialize Console is at
