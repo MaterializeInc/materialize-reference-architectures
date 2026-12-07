@@ -8,6 +8,7 @@ A collection of runnable Materialize reference architectures, each a companion t
 
 - `proactive-agents/`: Postgres CDC → Materialize → Kafka sink → agent that writes fixes back to Postgres. See `proactive-agents/CLAUDE.md`.
 - `search-index/`: Postgres CDC → Materialize → Kafka sink → Kafka Connect (perfect-embedding, OpenSearch connector) → OpenSearch hybrid search. See `search-index/CLAUDE.md`.
+- `query-offload/`: Postgres CDC → Materialize index serving an app's page-load query, with a dashboard that switches reads between Postgres and Materialize. See `query-offload/CLAUDE.md`.
 
 ## Conventions
 
