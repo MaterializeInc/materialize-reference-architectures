@@ -1,0 +1,27 @@
+{
+  "settings": {
+    "index.knn": true,
+    "number_of_shards": 1,
+    "number_of_replicas": 0,
+    "refresh_interval": "200ms"
+  },
+  "mappings": {
+    "properties": {
+      "product_id": { "type": "integer" },
+      "name": { "type": "text" },
+      "brand": { "type": "keyword" },
+      "category": { "type": "keyword" },
+      "content": { "type": "text" },
+      "price": { "type": "double" },
+      "units": { "type": "integer" },
+      "in_stock": { "type": "boolean" },
+      "rating": { "type": "double" },
+      "review_count": { "type": "integer" },
+      "content_embedding": {
+        "type": "knn_vector",
+        "dimension": 384,
+        "method": { "name": "hnsw", "engine": "lucene", "space_type": "cosinesimil" }
+      }
+    }
+  }
+}
