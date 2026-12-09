@@ -14,6 +14,7 @@ it working end to end.
 
 | Architecture | What it shows | Docs |
 | --- | --- | --- |
+| [Live business objects](live-business-objects/) | Materialize assembles customer and order business objects from four microservice databases with Postgres CDC, composes them into a list of customers needing attention, and serves them to an agent through the MCP server. The agent acts in the services and sees the result in about two seconds. | [Live business objects for context layers](https://materialize.com/docs/fundamentals/architecture-patterns/live-business-objects/) |
 | [Proactive agents](proactive-agents/) | Materialize detects shipment exceptions from Postgres CDC, sinks them to Kafka, and triggers an agent that reads fresh context from Materialize and writes a fix back to Postgres. | [Proactive agents](https://materialize.com/docs/fundamentals/architecture-patterns/proactive-agents/) |
 | [Live search index](search-index/) | Materialize maintains product search documents from Postgres CDC and sinks changes to Kafka. Kafka Connect re-embeds only changed text and upserts into OpenSearch for hybrid search. | [Live search index](https://materialize.com/docs/fundamentals/architecture-patterns/search-index/) |
 | [Query offload](query-offload/) | Materialize keeps an expensive page-load query current with Postgres CDC and serves it from an index, so the reads leave the primary. The dashboard switches page loads between Postgres and Materialize under load. | [Query offload](https://materialize.com/docs/fundamentals/architecture-patterns/query-offload/) |
@@ -74,4 +75,8 @@ Add a new top-level directory that:
   try, how it works, and how to clean up.
 - Carries the Materialize BSL copyright header on every source file.
 
-Then add a row to the table above.
+Then add a row to the table above. Each architecture ships with its docs page
+in the same change: see the
+[reference architecture guide](https://github.com/MaterializeInc/materialize/blob/main/doc/user/content/fundamentals/architecture-patterns/AGENTS.md)
+for the page, the diagram, the agent prompt, and how to link the two pull
+requests.

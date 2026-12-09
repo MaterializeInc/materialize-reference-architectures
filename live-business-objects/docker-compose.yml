@@ -1,0 +1,60 @@
+# Copyright Materialize, Inc. and contributors. All rights reserved.
+#
+# Use of this software is governed by the Business Source License
+# included in the LICENSE file at the root of this repository.
+#
+# As of the Change Date specified in that file, in accordance with
+# the Business Source License, use of this software will be governed
+# by the Apache License, Version 2.0.
+
+name: live-business-objects
+
+x-app: &app
+  build: ./app
+  environment:
+    PG_URL: postgresql://postgres:postgres@postgres:5432
+    MZ_URL: postgresql://materialize@materialized:6875/materialize
+    MCP_URL: http://materialized:6876/api/mcp/agent
+
+services:
+  postgres:
+    image: postgres:16
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=20", "-c", "max_replication_slots=20"]
+    environment:
+      POSTGRES_PASSWORD: postgres
+    ports: ["5432:5432"]
+    volumes:
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "localhost", "-U", "postgres"]
+      interval: 2s
+      retries: 90
+
+  materialized:
+    image: materialize/materialized:latest
+    ports: ["6875:6875", "6874:6874", "6876:6876"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "localhost:6878/api/readyz"]
+      interval: 2s
+      retries: 60
+
+  setup:
+    <<: *app
+    restart: "no"
+    command: ["python", "setup_mz.py"]
+    environment:
+      MZ_URL: postgresql://materialize@materialized:6875/materialize
+      SETUP_SQL: /setup.sql
+    volumes:
+      - ./materialize/setup.sql:/setup.sql:ro
+    depends_on:
+      postgres: { condition: service_healthy }
+      materialized: { condition: service_healthy }
+
+  app:
+    <<: *app
+    restart: unless-stopped
+    command: ["python", "app.py"]
+    ports: ["8080:8080"]
+    depends_on:
+      setup: { condition: service_completed_successfully }

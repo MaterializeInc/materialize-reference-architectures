@@ -1,0 +1,152 @@
+<!doctype html>
+<!--
+Copyright Materialize, Inc. and contributors. All rights reserved.
+
+Use of this software is governed by the Business Source License
+included in the LICENSE file at the root of this repository.
+
+As of the Change Date specified in that file, in accordance with
+the Business Source License, use of this software will be governed
+by the Apache License, Version 2.0.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live business objects</title>
+<style>
+  :root { --bg: #0f0d1a; --panel: #1a1729; --line: #2e2a45; --text: #ece9f7; --muted: #9d97b8; --accent: #7f4eff; --ok: #3ccf91; --warn: #ffb547; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 1fr 1.3fr 1.3fr; gap: 16px; padding: 16px 24px; }
+  @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px; min-width: 0; }
+  h2 { margin: 0 0 4px; font-size: 14px; }
+  .sub { color: var(--muted); margin: 0 0 10px; font-size: 12px; }
+  .svc { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 11px; background: var(--line); margin-right: 6px; }
+  .svc.accounts { color: #8ab4ff; } .svc.orders { color: #ffb547; } .svc.shipping { color: #3ccf91; } .svc.support { color: #ff7a9a; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 500; }
+  tr.pick { cursor: pointer; } tr.pick:hover { background: #241f3a; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  input { width: 80px; background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 5px; }
+  button { background: var(--accent); color: white; border: 0; border-radius: 4px; padding: 6px 10px; cursor: pointer; font-size: 12px; }
+  button.ghost { background: var(--line); }
+  .kv { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 13px; margin-bottom: 10px; }
+  .kv dt { color: var(--muted); } .kv dd { margin: 0; }
+  .result { font-size: 12px; color: var(--ok); min-height: 18px; margin-bottom: 8px; }
+  pre { background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px; font-size: 11px; overflow: auto; max-height: 260px; white-space: pre-wrap; word-break: break-word; }
+  .counts { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Live business objects</h1>
+  <p>Four services write to their own databases. Materialize assembles a customer from all four and keeps it fresh for apps and agents.</p>
+</header>
+<main>
+  <section>
+    <h2>Service writes</h2>
+    <p class="sub">Each service changes only its own database.</p>
+    <div class="counts" id="counts"></div>
+    <ul id="writes"></ul>
+    <h2 style="margin-top:16px">Customers needing attention</h2>
+    <p class="sub"><code>objects.customers_needing_attention</code>: a delayed shipment and an open ticket on the same order. Composed from two business objects. Click a row.</p>
+    <table><thead><tr><th>Customer</th><th>Tier</th><th>Order</th><th>Carrier</th></tr></thead><tbody id="attention"></tbody></table>
+  </section>
+
+  <section>
+    <h2>The customer business object</h2>
+    <p class="sub"><code>objects.customers</code>, read from an index on the serving cluster.</p>
+    <div class="row">
+      <label>Customer <input id="cid" type="number" min="1" max="199" value="1"></label>
+      <button class="ghost" onclick="load()">Load</button>
+    </div>
+    <dl class="kv" id="obj"></dl>
+    <div class="row">
+      <button onclick="act('delay')">Delay a shipment</button>
+      <button onclick="act('ticket')">Open a ticket</button>
+      <button onclick="act('resolve')">Resolve as the agent</button>
+    </div>
+    <div class="result" id="result"></div>
+    <table><thead><tr><th>Order</th><th>Status</th><th>Carrier</th><th>Shipment</th><th>Open tickets</th></tr></thead><tbody id="orders"></tbody></table>
+  </section>
+
+  <section>
+    <h2>What an agent sees</h2>
+    <p class="sub">The same customer through the Materialize MCP server, as the <code>support_agent</code> role.</p>
+    <div class="row"><button class="ghost" onclick="agent()">Call the MCP server</button></div>
+    <pre id="agent">Click the button to list data products and read this customer.</pre>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? "").replace(/[&<>]/g, (c) => ({"&": "&amp;", "<": "&lt;", ">": "&gt;"}[c]));
+const money = (c) => "$" + (Number(c) / 100).toLocaleString(undefined, {maximumFractionDigits: 0});
+
+async function refresh() {
+  try {
+    const s = await (await fetch("/api/state")).json();
+    $("counts").textContent = Object.entries(s.counts).map(([k, v]) => `${k} ${v}`).join(" · ");
+    $("writes").innerHTML = s.writes.map((w) => `<li><span class="svc ${w.service}">${w.service}</span>${esc(w.what)}</li>`).join("");
+    $("attention").innerHTML = s.attention.map((r) =>
+      `<tr class="pick" onclick="pick(${r.customer_id})"><td>${esc(r.name)}</td><td>${esc(r.tier)}</td><td>${r.order_id}</td><td>${esc(r.carrier)}</td></tr>`
+    ).join("") || `<tr><td colspan="4">None right now.</td></tr>`;
+  } catch (e) { /* the app is still starting */ }
+}
+
+function pick(id) { $("cid").value = id; load(); }
+
+async function load() {
+  const d = await (await fetch(`/api/customer?id=${$("cid").value}`)).json();
+  const c = d.customer;
+  if (!c) { $("obj").innerHTML = "<dt>Not found</dt><dd></dd>"; return; }
+  const rows = [
+    ["Name", c.name, "accounts"], ["Tier", c.tier, "accounts"],
+    ["Lifetime orders", c.lifetime_orders, "orders"], ["Lifetime value", money(c.lifetime_value_cents), "orders"],
+    ["Open orders", c.open_orders, "orders"], ["Delayed shipments", c.delayed_shipments, "shipping"],
+    ["Open tickets", c.open_tickets, "support"],
+  ];
+  $("obj").innerHTML = rows.map(([k, v, s]) => `<dt>${k}</dt><dd>${esc(v)} <span class="svc ${s}">${s}</span></dd>`).join("");
+  $("orders").innerHTML = d.orders.map((o) =>
+    `<tr><td>${o.order_id}</td><td>${esc(o.order_status)}</td><td>${esc(o.carrier)}</td><td>${esc(o.shipment_status)}</td><td>${o.open_tickets ?? 0}</td></tr>`
+  ).join("");
+}
+
+async function act(action) {
+  $("result").textContent = "Writing to the service database…";
+  let r;
+  try {
+    const resp = await fetch(`/api/act?action=${action}&id=${$("cid").value}`, {method: "POST"});
+    if (!resp.ok) throw new Error(`${resp.status} ${await resp.text()}`);
+    r = await resp.json();
+  } catch (e) {
+    $("result").textContent = `Failed: ${e.message}`;
+    return;
+  }
+  $("result").textContent = r.ms === null
+    ? "No change visible after 15 s (nothing to change for this customer?)."
+    : `Visible in the business object ${r.ms} ms after the service committed: ${JSON.stringify(r.before)} → ${JSON.stringify(r.after)}`;
+  load(); refresh();
+}
+
+async function agent() {
+  $("agent").textContent = "Calling…";
+  const calls = await (await fetch(`/api/agent?id=${$("cid").value}`)).json();
+  $("agent").textContent = calls.map((c) => {
+    const text = c.response.result?.content?.[0]?.text ?? JSON.stringify(c.response);
+    let pretty = text; try { pretty = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+    return `→ ${c.request.params.name} ${JSON.stringify(c.request.params.arguments)}\n${pretty}`;
+  }).join("\n\n");
+}
+
+refresh(); load(); setInterval(refresh, 1000);
+</script>
+</body>
+</html>
